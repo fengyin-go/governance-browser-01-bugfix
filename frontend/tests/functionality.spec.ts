@@ -529,7 +529,17 @@ test('CRUD模块：筛选、导出、登记、动作、指标全链路', async (
 
     const createdRow = page.locator('tbody tr').filter({ hasText: createdValues[0] })
     for (const [i, action] of mod.actions.entries()) {
+      // 每个动作都等其 POST 响应落定后再断言，避免上一个动作的重载未完成、
+      // 连续点击导致同行动作请求在服务端乱序覆盖（首目标可能等于初始状态）。
+      const actionResponse = page.waitForResponse(
+        (r) => r.request().method() === 'POST'
+          && r.url().includes(`/api/${mod.key}/`)
+          && r.url().includes('/actions'),
+        { timeout: 20_000 },
+      )
       await createdRow.getByRole('button', { name: action, exact: true }).click()
+      const response = await actionResponse
+      expect(response.status()).toBeLessThan(400)
       await expect(createdRow).toHaveAttribute('data-status', mod.actionTargets[i])
     }
   }
@@ -555,10 +565,46 @@ test('DAG拓扑模块：节点渲染、详情、动作、导出', async ({ page 
     await nodes.first().click()
     await expect(page.getByTestId('dag-detail')).toBeVisible()
 
-    const downloadPromise = page.waitForEvent('download')
-    await page.getByTestId('export').click()
-    const download = await downloadPromise
-    expect(download.suggestedFilename()).toBe(`${mod.key}.csv`)
+    if (mod.key === 'transform_pipeline') {
+      // 转换流水线的「导出关系清单」改为发起关系清单并写入结果导出工作台：
+      // 页面出现清单编号与状态，结果导出工作台同源可查，按编号下载 CSV。
+      await page.getByTestId('export').click()
+      const relRow = page.locator('[data-testid^="rel-row-"]').first()
+      await expect(relRow).toBeVisible({ timeout: 15000 })
+      const code = (await relRow.getAttribute('data-code')) ?? ''
+      expect(code).toMatch(/^REL-\d{4}$/)
+      await expect(relRow).toHaveAttribute('data-status', '已冻结')
+
+      await page.goto('/result_export')
+      const workbenchRow = page.locator(`[data-testid^="rel-workbench-row-"]`).filter({ hasText: code }).first()
+      await expect(workbenchRow).toBeVisible({ timeout: 15000 })
+      await expect(workbenchRow).toHaveAttribute('data-code', code)
+      await expect(workbenchRow).toHaveAttribute('data-status', '已冻结')
+
+      const rowId = (await workbenchRow.getAttribute('data-testid'))?.replace('rel-workbench-row-', '') ?? ''
+      const downloadPromise = page.waitForEvent('download')
+      await page.getByTestId(`rel-download-${rowId}`).click()
+      const download = await downloadPromise
+      expect(download.suggestedFilename()).toContain('REL-')
+      const csvPath = await download.path()
+      expect(csvPath).toBeTruthy()
+      const csvText = await readFile(csvPath as string, 'utf8')
+      const records = parseCsv(csvText)
+      const nodeRows = records.filter(r => r[0] === 'node')
+      const edgeRows = records.filter(r => r[0] === 'edge')
+      expect(nodeRows.length).toBeGreaterThanOrEqual(3)
+      expect(edgeRows.length).toBeGreaterThanOrEqual(2)
+      expect(csvText).toContain('转换流水线样例1')
+      expect(csvText).toContain('edge,,,1,2,')
+      expect(csvText).toContain('edge,,,2,3,')
+
+      await page.goto(`/${mod.key}`)
+    } else {
+      const downloadPromise = page.waitForEvent('download')
+      await page.getByTestId('export').click()
+      const download = await downloadPromise
+      expect(download.suggestedFilename()).toBe(`${mod.key}.csv`)
+    }
 
     await page.getByTestId('open-create').click()
     await expect(page.getByTestId('create-modal')).toBeVisible()

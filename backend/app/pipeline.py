@@ -35,6 +35,14 @@ def _checksum(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
 
 
+def _safe_int(value: Any, default: int = 0) -> int:
+    """把表单里可能出现的非数字计数安全转成 int，避免联动动作因脏数据 500。"""
+    try:
+        return int(str(value).strip())
+    except (ValueError, TypeError):
+        return default
+
+
 # ── 1. 批次完成 → 采集监控联动 ──
 
 def sync_monitor_on_batch_complete(batch_entry: dict[str, Any]) -> dict[str, Any]:
@@ -50,10 +58,10 @@ def sync_monitor_on_batch_complete(batch_entry: dict[str, Any]) -> dict[str, Any
     failed = sum(1 for b in task_batches if b.get("status") in ("部分失败", "全部失败"))
     success_rate = round(success / total * 100, 1) if total > 0 else 0.0
     avg_data = round(
-        sum(int(b.get("记录数", 0)) for b in task_batches) / total, 1
+        sum(_safe_int(b.get("记录数", 0)) for b in task_batches) / total, 1
     ) if total > 0 else 0.0
     avg_time = round(
-        sum(int(b.get("成功数", 0)) for b in task_batches) * 0.12 / max(total, 1), 1
+        sum(_safe_int(b.get("成功数", 0)) for b in task_batches) * 0.12 / max(total, 1), 1
     )
     health = "正常" if success_rate >= 90 else ("预警" if success_rate >= 70 else "异常")
 
@@ -250,7 +258,7 @@ def archive_and_trace_lineage(archive_entry: dict[str, Any]) -> dict[str, Any]:
         "path": archive_path,
         "checksum": checksum_val,
         "compression": archive_entry.get("压缩算法", "gzip"),
-        "retention_days": int(archive_entry.get("保留天数", "90")),
+        "retention_days": _safe_int(archive_entry.get("保留天数", "90"), 90),
     }
     _write_json(f"archive_{source}.json", archive_payload)
 

@@ -31,7 +31,11 @@ def export_entries() -> StreamingResponse:
     writer = csv.writer(buf)
     writer.writerow(["type", "id", "name", "from", "to", "label", "status"])
     for node in nodes:
-        writer.writerow(["node", node.get("id",""), csv_cell(node.get("name","")), "", "", "", node.get("status","")])
+        name = node.get("name", "")
+        text = "" if name is None else str(name)
+        if text.startswith(("=", "+", "-", "@")):
+            text = "'" + text
+        writer.writerow(["node", node.get("id", ""), text, "", "", "", node.get("status", "")])
     for edge in edges:
         writer.writerow(["edge", "", "", edge.get("from",""), edge.get("to",""), edge.get("label",""), ""])
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv; charset=utf-8",

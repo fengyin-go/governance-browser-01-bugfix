@@ -77,3 +77,30 @@ npm run dev
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
 
+## 转换流水线 → 结果导出：关系清单
+
+转换流水线页的「导出关系清单」不再直接下载临时 CSV，而是发起一笔**关系清单**
+（编号形如 `REL-0001`），台账统一落在结果导出工作台（`relationship_list`），
+转换流水线页与结果导出页读取同一服务单例，编号与状态天然一致：
+
+- `POST /api/transform_pipeline/relationship-lists`：发起清单。请求体带
+  `idempotency_key`（也支持 `Idempotency-Key` 头）；同一笔中断重试只记一次，
+  回放同一条记录。`policy=freeze`（默认）发起即冻结交付范围并生成 CSV；
+  `policy=pending` 先受理，图恢复后经
+  `POST /api/transform_pipeline/relationship-lists/{id}/finalize` 冻结。
+- `GET /api/transform_pipeline/relationship-lists` 与
+  `GET /api/result_export/relationship-lists`：两处同源台账。
+- `GET /api/result_export/relationship-lists/{编号或id}/csv`：按清单编号下载
+  当次冻结范围的 CSV（`type,id,name,from,to,label,status`，节点行 + 依赖边行），
+  内容与工作台记录的范围快照、校验和一致；冻结后补登记的步骤不影响本笔，
+  只能进入下一次导出；受理中清单在恢复后冻结时会纳入当时已生效的补登记步骤
+  及其完整依赖闭包。
+- 取图接口（`GET /api/transform_pipeline`）失败（如 503）时前端进入明确的
+  `error` 态（`data-testid="graph-status" data-state="error"`、
+  `graph-load-error`、`graph-retry`），页脚显示「加载失败/节点数未知」，
+  绝不把失败显示成 0 个节点；只有成功取到空图时才显示「0 个节点」。
+
+本机 Chromium 端到端验收脚本在 `verify/`（`run-scenario.sh <normal503|freeze|interrupt>`），
+后端规则测试在 `backend/tests/test_relationship_export.py`。
+
+

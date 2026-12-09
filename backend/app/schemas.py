@@ -35,6 +35,20 @@ class ActionPayload(BaseModel):
     remark: str | None = None
 
 
+class RelationshipIssuePayload(BaseModel):
+    """转换流水线发起关系清单的请求体。
+
+    idempotency_key 由发起端为「同一笔办理」生成并在中断重试时复用；
+    node_ids 为当前图上采用的节点（不传表示全图）；policy=freeze 在发起时
+    冻结交付范围，policy=pending 则等图恢复后 finalize 再冻结。
+    """
+
+    idempotency_key: str | None = None
+    node_ids: list[int] | None = None
+    policy: str = "freeze"
+    note: str | None = None
+
+
 
 class CrawlerConfigEntry(BaseModel):
     """采集任务明细结构。"""

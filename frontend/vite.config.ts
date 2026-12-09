@@ -26,6 +26,18 @@ export default defineConfig({
       },
     },
   },
+  // 生产构建（vite preview）同样代理 /api，便于用 Chromium 验证构建产物。
+  preview: {
+    host: '127.0.0.1',
+    port: 4173,
+    strictPort: false,
+    proxy: {
+      '/api': {
+        target: proxyTarget,
+        changeOrigin: true,
+      },
+    },
+  },
   build: {
     outDir: 'dist',
     sourcemap: false,

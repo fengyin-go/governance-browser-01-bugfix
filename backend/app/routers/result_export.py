@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import csv
 import io
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
+from app.services.relationship_export import ScopeNotFrozenError, relationship_service
 from app.services.result_export import ResultExportService
 
 router = APIRouter(prefix="/api/result_export", tags=["结果导出"])
@@ -63,6 +65,53 @@ def export_entries(
     return StreamingResponse(
         iter([output.getvalue()]), media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="result_export.csv"'})
+
+
+# ── 转换流水线关系清单工作台：按清单编号下载当次 CSV ──────────────────────
+
+@router.get("/relationship-lists")
+def list_relationship_lists() -> dict[str, object]:
+    """结果导出工作台中的关系清单台账（与转换流水线页同源同状态）。"""
+    records = relationship_service.list_records()
+    items = [relationship_service.workbench_view(r) for r in reversed(records)]
+    return {"items": items, "total": len(items)}
+
+
+@router.get("/relationship-lists/{list_ref}")
+def get_relationship_list(list_ref: str) -> dict[str, object]:
+    """按台账 id 或清单编号（REL-0001）读取一笔关系清单。"""
+    record = relationship_service.resolve_ref(list_ref)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"关系清单 {list_ref} 不存在")
+    return relationship_service.workbench_view(record)
+
+
+@router.get("/relationship-lists/{list_ref}/csv")
+def download_relationship_csv(list_ref: str) -> StreamingResponse:
+    """按关系清单编号下载当次办理冻结的 CSV；范围与台账快照逐行一致。"""
+    try:
+        record, csv_text = relationship_service.csv_for(list_ref)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"关系清单 {list_ref} 不存在")
+    except ScopeNotFrozenError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    code = record["清单编号"]
+    ascii_name = f"relationship-list-{code}.csv"
+    utf8_name = quote(f"关系清单-{code}.csv")
+    return StreamingResponse(
+        iter([csv_text]),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}"
+            ),
+            "X-Relationship-List-Code": code,
+            "X-Scope-Node-Count": str(record.get("node_count", 0)),
+            "X-Scope-Edge-Count": str(record.get("edge_count", 0)),
+            "X-Csv-Checksum": str(record.get("csv_checksum", "")),
+        },
+    )
 
 
 @router.get("/{entry_id}", response_model=dict)
